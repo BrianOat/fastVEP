@@ -36,6 +36,7 @@ input's other headers pass through unchanged.
 | OMIM / ClinGen GDV| `omim`              | `omim`            | `FV_OMIM`           | `FV_OMIM`           | Gene         |
 | gnomAD constraint | `gnomad_genes`      | `gnomad_genes`    | `FV_GNOMAD_GENE`    | `FV_GNOMAD_GENE`    | Gene         |
 | ClinVar protein   | `clinvar_protein`   | `clinvar_protein` | `FV_CLINVAR_PROTEIN`| `FV_CLINVAR_PROTEIN`| Gene         |
+| cancerhotspots.org| `cancer_hotspots`   | `cancer_hotspots` | `FV_CANCER_HOTSPOTS`| `FV_CANCER_HOTSPOTS`| Gene         |
 | Custom VCF        | `custom_vcf`        | `<--name>`        | `FV_<--NAME>`*      | `FV_<--NAME>`*      | Allele       |
 | Custom BED        | `custom_bed`        | `<--name>`        | `FV_<--NAME>`*      | `FV_<--NAME>`*      | Interval     |
 | Custom (auto)     | `custom`            | `<--name>`        | `FV_<--NAME>`*      | `FV_<--NAME>`*      | depends on input |
@@ -62,7 +63,7 @@ source scope:
 | `.osa2`   | Allele-level | Every allele-level source (the `--format auto` default) | Yes (`Osa2Reader`)  |
 | `.osa`    | Allele-level | Any allele-level source, via explicit `--format osa`  | Yes (`SaReader`)      |
 | `.osi`    | Interval     | `custom_bed` (and any future structural-variant DB)   | Yes (`OsiReader`)     |
-| `.oga`    | Gene         | `omim`, `gnomad_genes`, `clinvar_protein`             | Yes (`GeneIndex`)     |
+| `.oga`    | Gene         | `omim`, `gnomad_genes`, `clinvar_protein`, `cancer_hotspots` | Yes (`GeneIndex`) |
 
 All readers refuse malformed/oversized index payloads (the `.osa.idx`,
 `.osi`, and `.oga` headers carry a `schema_version` and the payload
@@ -121,7 +122,8 @@ Every allele-level and positional source has a v2 encoder: `gnomad`, `onekg`
 `revel`, `primateai`, `dbnsfp`, `mitomap`, `custom_vcf`, and the positional
 per-base scores `phylop`, `gerp`, `dann`.
 The only sources that ignore `--format` are the ones v2 structurally cannot
-represent: gene-keyed sources (`omim`, `gnomad_genes`, `clinvar_protein`) build
+represent: gene-keyed sources (`omim`, `gnomad_genes`, `clinvar_protein`,
+`cancer_hotspots`) build
 `.oga`, and interval-keyed `custom_bed` builds `.osi`.
 
 Two encodings sit behind `.osa2`.

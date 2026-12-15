@@ -39,6 +39,10 @@ pub struct GeneRole {
 pub enum HotspotEvidence {
     /// The hotspot index was consulted and the residue is not a hotspot.
     NotHotspot,
+    /// A hotspot index is loaded but cannot answer for this variant: a change
+    /// it does not index, or a residue numbered differently from it. Kept apart
+    /// from `None` ("no hotspot source") so the reason says which it was.
+    NotIndexed { reason: String },
     Hotspot {
         /// Samples with any somatic variant at this amino-acid position.
         residue_samples: u32,

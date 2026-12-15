@@ -331,7 +331,7 @@ pub fn run_sa_build(
     // Gene-level sources (.oga) — dispatched separately from variant-level (.osa).
     if matches!(
         source,
-        "omim" | "gnomad_genes" | "gnomad_gene" | "clinvar_protein"
+        "omim" | "gnomad_genes" | "gnomad_gene" | "clinvar_protein" | "cancer_hotspots"
     ) {
         return run_oga_build(source, input, output, assembly);
     }
@@ -510,7 +510,7 @@ pub fn run_sa_build(
             is_positional: false,
         },
         _ => anyhow::bail!(
-            "Unknown source: {}. Supported: clinvar, gnomad, dbsnp, cosmic, onekg, topmed, mitomap, phylop, gerp, dann, revel, spliceai, primateai, dbnsfp, alphamissense, omim, gnomad_genes, clinvar_protein, custom_vcf, custom_bed, custom",
+            "Unknown source: {}. Supported: clinvar, gnomad, dbsnp, cosmic, onekg, topmed, mitomap, phylop, gerp, dann, revel, spliceai, primateai, dbnsfp, alphamissense, omim, gnomad_genes, clinvar_protein, cancer_hotspots, custom_vcf, custom_bed, custom",
             source
         ),
     };
@@ -678,7 +678,7 @@ pub fn run_sa_build(
 /// them and the v1 `.osa` writer is reachable only via an explicit
 /// `--format osa`. Absent by nature, not by omission:
 ///
-/// * gene-level sources (`omim`, `gnomad_genes`, `clinvar_protein`) are keyed by
+/// * gene-level sources (`omim`, `gnomad_genes`, `clinvar_protein`, `cancer_hotspots`) are keyed by
 ///   gene symbol and build `.oga`;
 /// * `custom_bed` is interval-keyed and builds `.osi`.
 ///

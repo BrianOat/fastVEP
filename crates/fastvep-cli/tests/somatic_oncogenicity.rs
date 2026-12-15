@@ -318,3 +318,61 @@ fn somatic_leaves_acmg_vcf_output_unchanged() {
     };
     assert_eq!(non_csq(&without), non_csq(&with));
 }
+
+/// cancerhotspots.org rows (`fastvep_sa::sources::cancer_hotspots`): residue 3
+/// of ONCTEST is a hotspot with 60 samples, 12 of them Arg>Gln.
+const HOTSPOTS: &str =
+    "Hugo_Symbol\tAmino_Acid_Position\tMutation_Count\tReference_Amino_Acid\tVariant_Amino_Acid\n\
+ONCTEST\t3\t60\tR:60\tQ:12\n\
+ONCTEST\t3\t60\tR:60\tW:48\n";
+
+#[test]
+fn hotspot_index_answers_os3_om3_op3() {
+    let tmp = setup();
+    let dir = tmp.path();
+    // Hotspot residues are looked up on the canonical transcript only, so the
+    // fixture's one transcript is tagged as Ensembl tags it.
+    let canonical = GFF3.replace(
+        "biotype=protein_coding\n1\ttest\texon",
+        "biotype=protein_coding;tag=Ensembl_canonical\n1\ttest\texon",
+    );
+    assert_ne!(canonical, GFF3);
+    fs::write(dir.join("test.gff3"), canonical).unwrap();
+    fs::write(dir.join("hotspots.tsv"), HOTSPOTS).unwrap();
+    run_sa_build(
+        "cancer_hotspots",
+        dir.join("hotspots.tsv").to_str().unwrap(),
+        dir.join("sa").join("cancer_hotspots").to_str().unwrap(),
+        "GRCh38",
+        None,
+        &[],
+        false,
+    )
+    .unwrap();
+    let out = dir.join("out.json");
+    run_annotate(config(dir, &out, "json", true, true)).unwrap();
+    let variants: Vec<Value> = serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
+
+    // Arg3Gln: 60 samples at the residue, 12 with this change - OS3 (Table 2: >= 50 and >= 10).
+    let hot = oncogenicity(&variants, "absent_snv");
+    assert_eq!(outcome(hot, "OS3"), "met", "{hot}");
+    assert_eq!(outcome(hot, "OM3"), "not_met");
+    assert_eq!(outcome(hot, "OP3"), "not_met");
+    // Trp2Ser: the gene is indexed and residue 2 is not a hotspot.
+    let cold = oncogenicity(&variants, "common");
+    for code in ["OS3", "OM3", "OP3"] {
+        assert_eq!(outcome(cold, code), "not_met", "{code}: {cold}");
+    }
+    // An in-frame insertion is not a single-residue change: not looked up.
+    let indel = oncogenicity(&variants, "absent_indel");
+    assert_eq!(outcome(indel, "OS3"), "not_evaluable");
+}
+
+#[test]
+fn without_a_hotspot_index_hotspot_criteria_are_not_evaluable() {
+    let variants = annotate_json(true, true);
+    let onc = oncogenicity(&variants, "absent_snv");
+    for code in ["OS3", "OM3", "OP3"] {
+        assert_eq!(outcome(onc, code), "not_evaluable", "{code}: {onc}");
+    }
+}

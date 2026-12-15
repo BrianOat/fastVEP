@@ -9,9 +9,13 @@
 //! this one derives nothing germline-shaped, and the somatic criteria read the
 //! raw records themselves.
 
-use fastvep_classification::sa_extract::{GnomadData, RevelData, SpliceAiData};
-use fastvep_core::{Consequence, SupplementaryAnnotation};
+use std::collections::HashMap;
 
+use fastvep_classification::sa_extract::{GnomadData, RevelData, SpliceAiData};
+use fastvep_core::{Consequence, GeneAnnotation, SupplementaryAnnotation};
+use serde::Deserialize;
+
+use crate::evidence::HotspotEvidence;
 use crate::input::{OncogenicityInput, PopulationEvidence};
 
 /// The transcript-level facts the pipeline computes for one allele.
@@ -24,6 +28,18 @@ pub struct AlleleTranscriptView<'a> {
     pub protein_position: Option<u64>,
     pub hgvs_c: Option<&'a str>,
     pub escapes_nmd: Option<bool>,
+}
+
+/// The gene-level side of a row: the annotations of its gene, and which
+/// gene-level sources the run loaded.
+///
+/// A gene-level database is one file for the whole genome, so "loaded" is a
+/// run-wide fact here, unlike gnomAD's per-chromosome shards: a gene absent from
+/// a loaded hotspot index is a gene with no hotspot.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GeneContext<'a> {
+    pub annotations: &'a [&'a GeneAnnotation],
+    pub cancer_hotspots_loaded: bool,
 }
 
 /// Build the input the oncogenicity criteria read.
@@ -41,6 +57,7 @@ pub fn extract_oncogenicity_input(
     view: &AlleleTranscriptView<'_>,
     allele_supplementary: &[(String, String)],
     variant_supplementary: &[SupplementaryAnnotation],
+    gene: &GeneContext<'_>,
     gnomad_miss_is_absence: bool,
 ) -> OncogenicityInput {
     let mut gnomad: Option<GnomadData> = None;
@@ -89,11 +106,84 @@ pub fn extract_oncogenicity_input(
         splice_ai,
         phylop,
         gene_role: None,
-        hotspot: None,
+        hotspot: hotspot_evidence(view, gene),
         established_oncogenic: None,
         functional_domain: None,
         functional: None,
     }
+}
+
+/// One gene of the `cancer_hotspots` index (`fastvep_sa::sources::cancer_hotspots`).
+#[derive(Deserialize)]
+struct HotspotGene {
+    residues: HashMap<String, HotspotResidue>,
+}
+
+#[derive(Deserialize)]
+struct HotspotResidue {
+    #[serde(rename = "ref")]
+    reference: String,
+    #[serde(rename = "residueSamples")]
+    residue_samples: u32,
+    changes: HashMap<String, u32>,
+}
+
+/// What the hotspot index says about this row's residue.
+///
+/// `None` only when no hotspot index is loaded. With one loaded, every other
+/// outcome is an answer or a stated reason it could not answer.
+fn hotspot_evidence(
+    view: &AlleleTranscriptView<'_>,
+    gene: &GeneContext<'_>,
+) -> Option<HotspotEvidence> {
+    if !gene.cancer_hotspots_loaded {
+        return None;
+    }
+    let not_indexed = |reason: String| Some(HotspotEvidence::NotIndexed { reason });
+    let single = |s: &str| s.len() == 1 && s != "-";
+    let (Some((ref_aa, alt_aa)), Some(position)) = (
+        view.amino_acids.filter(|(r, a)| single(r) && single(a)),
+        view.protein_position,
+    ) else {
+        return not_indexed(
+            "The hotspot index holds single-residue changes; this variant is not one".into(),
+        );
+    };
+    // cancerhotspots numbers residues on one isoform per gene. The reference
+    // check below catches most other numberings, but a different isoform can
+    // carry the same residue at the same number by chance.
+    if !view.is_canonical {
+        return not_indexed(
+            "Hotspot residues are numbered on one isoform per gene, and this is not the \
+             canonical transcript"
+                .into(),
+        );
+    }
+    let Some(record) = gene
+        .annotations
+        .iter()
+        .find(|ga| ga.json_key == "cancer_hotspots")
+    else {
+        return Some(HotspotEvidence::NotHotspot);
+    };
+    let Ok(parsed) = serde_json::from_str::<HotspotGene>(&record.json_string) else {
+        return not_indexed("The hotspot record for this gene could not be read".into());
+    };
+    let Some(residue) = parsed.residues.get(&position.to_string()) else {
+        return Some(HotspotEvidence::NotHotspot);
+    };
+    if residue.reference != *ref_aa {
+        return not_indexed(format!(
+            "The hotspot index has {}{position} where this transcript has {ref_aa}{position}: \
+             the residues are numbered on different isoforms",
+            residue.reference
+        ));
+    }
+    Some(HotspotEvidence::Hotspot {
+        residue_samples: residue.residue_samples,
+        aa_change_samples: residue.changes.get(alt_aa.as_str()).copied().unwrap_or(0),
+        nucleotide_resolved: false,
+    })
 }
 
 fn parse_score(json: &str) -> Option<f64> {
@@ -122,8 +212,13 @@ mod tests {
             ("spliceAI".to_string(), r#"{"dsAg":0.5}"#.to_string()),
             ("phylop".to_string(), "4.2".to_string()),
         ];
-        let input =
-            extract_oncogenicity_input(&view(&[Consequence::MissenseVariant]), &sa, &[], true);
+        let input = extract_oncogenicity_input(
+            &view(&[Consequence::MissenseVariant]),
+            &sa,
+            &[],
+            &GeneContext::default(),
+            true,
+        );
         match &input.population {
             PopulationEvidence::Record(g) => assert_eq!(g.afr_af, Some(0.03)),
             other => panic!("expected a gnomAD record, got {other:?}"),
@@ -137,11 +232,11 @@ mod tests {
     fn missing_gnomad_record_depends_on_whether_a_miss_can_be_trusted() {
         let v = view(&[Consequence::MissenseVariant]);
         assert!(matches!(
-            extract_oncogenicity_input(&v, &[], &[], true).population,
+            extract_oncogenicity_input(&v, &[], &[], &GeneContext::default(), true).population,
             PopulationEvidence::NoRecord
         ));
         assert!(matches!(
-            extract_oncogenicity_input(&v, &[], &[], false).population,
+            extract_oncogenicity_input(&v, &[], &[], &GeneContext::default(), false).population,
             PopulationEvidence::Unavailable
         ));
     }
@@ -157,6 +252,7 @@ mod tests {
             &view(&[Consequence::SynonymousVariant]),
             &[],
             &variant_sa,
+            &GeneContext::default(),
             false,
         );
         assert_eq!(input.phylop, Some(1.5));
@@ -171,11 +267,117 @@ mod tests {
             "clinvar".to_string(),
             r#"{"significance":["Pathogenic"]}"#.to_string(),
         )];
-        let input = extract_oncogenicity_input(&view(&[Consequence::StopGained]), &sa, &[], true);
+        let input = extract_oncogenicity_input(
+            &view(&[Consequence::StopGained]),
+            &sa,
+            &[],
+            &GeneContext::default(),
+            true,
+        );
         assert!(input.gene_role.is_none());
         assert!(input.established_oncogenic.is_none());
         assert!(input.hotspot.is_none());
         assert!(input.functional_domain.is_none());
         assert!(input.functional.is_none());
+    }
+
+    fn hotspot_gene() -> GeneAnnotation {
+        GeneAnnotation {
+            gene_symbol: "BRAF".into(),
+            json_key: "cancer_hotspots".into(),
+            json_string:
+                r#"{"residues":{"469":{"ref":"G","residueSamples":61,"changes":{"A":34,"E":4}}}}"#
+                    .into(),
+        }
+    }
+
+    /// A canonical missense row of BRAF at `position`, `ref_aa` to `alt_aa`.
+    fn hotspot_of(
+        position: u64,
+        aa: &(String, String),
+        canonical: bool,
+        annotations: &[&GeneAnnotation],
+        loaded: bool,
+    ) -> Option<HotspotEvidence> {
+        let view = AlleleTranscriptView {
+            consequences: &[Consequence::MissenseVariant],
+            gene_symbol: Some("BRAF"),
+            is_canonical: canonical,
+            amino_acids: Some(aa),
+            protein_position: Some(position),
+            ..Default::default()
+        };
+        let gene = GeneContext {
+            annotations,
+            cancer_hotspots_loaded: loaded,
+        };
+        extract_oncogenicity_input(&view, &[], &[], &gene, false).hotspot
+    }
+
+    fn aa(r: &str, a: &str) -> (String, String) {
+        (r.to_string(), a.to_string())
+    }
+
+    #[test]
+    fn hotspot_residue_gives_both_counts() {
+        let g = hotspot_gene();
+        assert_eq!(
+            hotspot_of(469, &aa("G", "E"), true, &[&g], true),
+            Some(HotspotEvidence::Hotspot {
+                residue_samples: 61,
+                aa_change_samples: 4,
+                nucleotide_resolved: false
+            })
+        );
+        // a change the residue has never shown: the residue still counts
+        assert!(matches!(
+            hotspot_of(469, &aa("G", "W"), true, &[&g], true),
+            Some(HotspotEvidence::Hotspot {
+                aa_change_samples: 0,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn without_a_hotspot_index_there_is_no_hotspot_evidence() {
+        let g = hotspot_gene();
+        assert_eq!(hotspot_of(469, &aa("G", "E"), true, &[&g], false), None);
+    }
+
+    #[test]
+    fn a_loaded_index_without_the_gene_or_residue_says_not_hotspot() {
+        let g = hotspot_gene();
+        assert_eq!(
+            hotspot_of(470, &aa("G", "E"), true, &[&g], true),
+            Some(HotspotEvidence::NotHotspot)
+        );
+        assert_eq!(
+            hotspot_of(469, &aa("G", "E"), true, &[], true),
+            Some(HotspotEvidence::NotHotspot)
+        );
+    }
+
+    #[test]
+    fn a_different_reference_residue_is_not_read_as_an_answer() {
+        let g = hotspot_gene();
+        let r = hotspot_of(469, &aa("S", "E"), true, &[&g], true);
+        assert!(
+            matches!(&r, Some(HotspotEvidence::NotIndexed { reason }) if reason.contains("isoform")),
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn a_non_canonical_row_or_a_multi_residue_change_is_not_looked_up() {
+        let g = hotspot_gene();
+        assert!(matches!(
+            hotspot_of(469, &aa("G", "E"), false, &[&g], true),
+            Some(HotspotEvidence::NotIndexed { .. })
+        ));
+        assert!(matches!(
+            hotspot_of(469, &aa("GA", "E"), true, &[&g], true),
+            Some(HotspotEvidence::NotIndexed { .. })
+        ));
     }
 }

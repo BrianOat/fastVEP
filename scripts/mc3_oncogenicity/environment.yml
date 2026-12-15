@@ -24,3 +24,4 @@ dependencies:
   - htslib=1.24      # tabix, bgzip
   - picard=3.5.0     # LiftoverVcf
   - unzip=6.0        # REVEL ships as a zip (build_sa_grch38.sh)
+  - xlrd=2.0.1       # cancerhotspots v2 ships as .xls (build_sa_grch38.sh)

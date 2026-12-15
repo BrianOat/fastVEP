@@ -473,6 +473,7 @@ fastVEP supports direct integration with clinical and population databases throu
 | **OMIM / ClinGen GDV** | Gene-level (`.oga`) | Disease-gene validity and mode of inheritance, driving PVS1, PP2, PM1 (validity) and PM2, BS2, PM3, BP2 (inheritance) in ACMG | `--source omim` |
 | **gnomAD constraint** | Gene-level (`.oga`) | gnomAD constraint metrics (pLI, LOEUF) for PVS1, PP2, BP1 | `--source gnomad_genes` |
 | **ClinVar protein index** | Gene-level (`.oga`) | Pathogenic missense by protein position (PS1, PM1, PM5, BP1) | `--source clinvar_protein` |
+| **cancerhotspots.org** | Gene-level (`.oga`) | Single-residue cancer hotspots (v2, `SNV-hotspots` sheet as TSV) for the somatic OS3, OM3, OP3 | `--source cancer_hotspots` |
 | **Custom VCF** | Allele-specific (`.osa2`) | Any user-supplied VCF, INFO fields become the JSON object | `--source custom_vcf` |
 | **Custom BED** | Interval (`.osi`) | Any user-supplied BED, name/score columns become the JSON object | `--source custom_bed` |
 | **Custom (auto-detect)** | VCF or BED | Auto-detects format from `.vcf[.gz]` / `.bed[.gz]` extension | `--source custom` |
@@ -594,7 +595,7 @@ for the parsing rules and the escaping table.
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `--source` | Source type (clinvar, gnomad, dbsnp, cosmic, onekg, topmed, mitomap, phylop, gerp, dann, revel, spliceai, primateai, dbnsfp, alphamissense, omim, gnomad_genes, clinvar_protein, custom_vcf, custom_bed, custom) | *required* |
+| `--source` | Source type (clinvar, gnomad, dbsnp, cosmic, onekg, topmed, mitomap, phylop, gerp, dann, revel, spliceai, primateai, dbnsfp, alphamissense, omim, gnomad_genes, clinvar_protein, cancer_hotspots, custom_vcf, custom_bed, custom) | *required* |
 | `-i, --input` | Input file (VCF/TSV/wigFix/BED, supports .gz) | *required* |
 | `-o, --output` | Output base path (creates .osa2 by default; .osa + .osa.idx under `--format osa`, .osi for BED, .oga for gene-level sources) | *required* |
 | `--assembly` | Genome assembly | `GRCh38` |

@@ -28,7 +28,7 @@ pub mod types;
 
 pub use config::OncogenicityConfig;
 pub use input::{OncogenicityInput, PopulationEvidence, VariantClass};
-pub use sa_extract::{extract_oncogenicity_input, AlleleTranscriptView};
+pub use sa_extract::{extract_oncogenicity_input, AlleleTranscriptView, GeneContext};
 pub use types::{
     CriterionCode, CriterionResult, Direction, OncogenicityClassification, OncogenicityResult,
     Outcome, Strength,

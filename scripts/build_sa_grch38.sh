@@ -52,6 +52,7 @@ done
 for t in curl unzip python3 samtools bcftools tabix bgzip sha256sum; do
   command -v "$t" >/dev/null || { echo "missing tool: $t (conda activate fastvep-mc3)" >&2; exit 1; }
 done
+python3 -c 'import xlrd' 2>/dev/null || { echo "missing python module: xlrd (conda activate fastvep-mc3)" >&2; exit 1; }
 WORK=${WORK:-${OUT%/}_work}
 mkdir -p "$DATA" "$OUT" "$WORK"
 DATA=$(cd "$DATA" && pwd) OUT=$(cd "$OUT" && pwd) WORK=$(cd "$WORK" && pwd)
@@ -88,6 +89,7 @@ ENSEMBL=https://ftp.ensembl.org/pub/release-115
 FASTA_URL=$ENSEMBL/fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.primary_assembly.fa.gz
 GFF3_URL=$ENSEMBL/gff3/homo_sapiens/Homo_sapiens.GRCh38.115.gff3.gz
 REVEL_URL=https://rothsj06.dmz.hpc.mssm.edu/revel-v1.3_all_chromosomes.zip
+HOTSPOTS_URL=https://www.cancerhotspots.org/files/hotspots_v2.xls
 # Plain http on purpose. Over https, libcurl negotiates HTTP/2 with Google
 # Cloud Storage, and region queries through htslib fail within seconds with
 # "Libcurl reported error 16 (Error in the HTTP2 framing layer)" (libcurl 8.21
@@ -131,6 +133,25 @@ for f in "$REVEL_SPLIT"/revel_chr*.csv; do
   log "sa-build revel $name"
   "$FASTVEP" sa-build --source revel -i "$f" -o "$OUT/$name" --assembly GRCh38 --no-progress
 done
+
+# ── 2b. cancerhotspots.org v2 single-residue hotspots (OS3/OM3/OP3) ────────
+# Gene-level and independent of the targets. The release is an .xls workbook;
+# its SNV-hotspots sheet is exported to TSV for sa-build, which finds the
+# columns by name (crates/fastvep-sa/src/sources/cancer_hotspots.rs).
+HOTSPOTS_XLS=$DATA/hotspots_v2.xls
+fetch "$HOTSPOTS_URL" "$HOTSPOTS_XLS"
+if ! built cancer_hotspots; then
+  log "sa-build cancer_hotspots"
+  python3 - "$HOTSPOTS_XLS" "$WORK/hotspots_v2.snv.tsv" <<'PY'
+import sys, xlrd
+sheet = xlrd.open_workbook(sys.argv[1]).sheet_by_name("SNV-hotspots")
+with open(sys.argv[2], "w") as out:
+    for r in range(sheet.nrows):
+        out.write("\t".join(str(v).replace("\t", " ") for v in sheet.row_values(r)) + "\n")
+PY
+  "$FASTVEP" sa-build --source cancer_hotspots -i "$WORK/hotspots_v2.snv.tsv" \
+      -o "$OUT/cancer_hotspots" --assembly GRCh38 --no-progress
+fi
 
 # ── 3. gnomAD exomes for the target regions, then SpliceAI and PhyloP ──────
 # One remote pull per chromosome into a local slice; gnomAD, SpliceAI and
@@ -218,6 +239,8 @@ manifest = {
         "spliceai": {"from": "gnomAD 4.1 INFO/spliceai_ds_max (scripts/extract_gnomad_scores.py)"},
         "phylop": {"from": "gnomAD 4.1 INFO/phylop, Zoonomia (scripts/extract_gnomad_scores.py)"},
         "revel": {"url": "$REVEL_URL", "sha256": sha256("$REVEL_ZIP")},
+        "cancer_hotspots": {"url": "$HOTSPOTS_URL", "sha256": sha256("$HOTSPOTS_XLS"),
+                            "sheet": "SNV-hotspots", "release": "v2"},
     },
     "databases": sorted(f for f in os.listdir("$OUT") if not f.startswith(".") and f != "MANIFEST.json"),
 }

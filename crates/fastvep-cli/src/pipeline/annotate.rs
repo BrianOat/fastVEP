@@ -200,6 +200,9 @@ struct AnnotationContext<'a> {
     /// Which chromosomes the gnomAD databases hold, so that a variant on another is not called
     /// absent from the population: a database of some chromosomes says "no record" for the rest.
     coverage: &'a fastvep_annotate::SourceCoverage,
+    /// Whether a `cancer_hotspots` gene index is loaded, so the somatic pass can tell a gene with
+    /// no hotspot from a run with no hotspot index (OS3/OM3/OP3).
+    cancer_hotspots_loaded: bool,
 }
 
 /// What the predictor said of one transcript of a variant, or, for a transcript a reducing pick may
@@ -288,6 +291,7 @@ fn annotate_variant(ctx: &AnnotationContext<'_>, vf: &mut VariationFeature, know
         normalize_gnomad_queries,
         sources,
         coverage,
+        cancer_hotspots_loaded,
     } = ctx;
 
     // VEP's known-variant columns, worked out once per alt allele: every
@@ -1043,6 +1047,16 @@ fn annotate_variant(ctx: &AnnotationContext<'_>, vf: &mut VariationFeature, know
     if let Some(onc_cfg) = oncogenicity_config.filter(|_| vf.sv.is_none()) {
         let query_alleles = vf.query_alleles();
         for tv in &mut vf.transcript_variations {
+            let gene_sym = tv.gene_symbol.as_deref().unwrap_or("");
+            let gene_anns: Vec<&fastvep_core::GeneAnnotation> = vf
+                .gene_annotations
+                .iter()
+                .filter(|ga| ga.gene_symbol == gene_sym)
+                .collect();
+            let gene = fastvep_oncogenicity::GeneContext {
+                annotations: &gene_anns,
+                cancer_hotspots_loaded,
+            };
             for aa in &mut tv.allele_annotations {
                 // A missing gnomAD record means "absent" only if the lookup
                 // could have found it, which takes two things.
@@ -1080,6 +1094,7 @@ fn annotate_variant(ctx: &AnnotationContext<'_>, vf: &mut VariationFeature, know
                     &view,
                     &aa.supplementary,
                     &vf.supplementary_annotations,
+                    &gene,
                     gnomad_miss_is_absence,
                 );
                 let result = fastvep_oncogenicity::classify(&input, onc_cfg);
@@ -1997,6 +2012,7 @@ pub fn run_annotate(mut config: AnnotateConfig) -> Result<()> {
         .iter()
         .map(|gp| gp.json_key().to_string())
         .collect();
+    let cancer_hotspots_loaded = gene_json_keys.iter().any(|k| k == "cancer_hotspots");
     // Which sources of the reference stack are open, from the keys in the headers of the
     // databases. PM2 must tell a variant with no gnomAD record from a run with no gnomAD
     // database, and BP3 "not in a repeat" from "no repeat track": an annotation adds nothing in
@@ -2298,6 +2314,7 @@ pub fn run_annotate(mut config: AnnotateConfig) -> Result<()> {
             normalize_gnomad_queries,
             sources,
             coverage: &coverage,
+            cancer_hotspots_loaded,
         };
         // Phase 2: Annotate the batch (transcript lookup + consequence prediction + HGVS) and
         // render it into the bytes it writes, in one pass on every thread (see `render_batch`).

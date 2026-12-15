@@ -32,6 +32,9 @@ pub fn evaluate_hotspot(input: &OncogenicityInput) -> [CriterionResult; 3] {
             let why = "Residue is not a cancerhotspots.org hotspot";
             return [Os3, Om3, Op3].map(|c| CriterionResult::not_met(c, why));
         }
+        Some(HotspotEvidence::NotIndexed { reason }) => {
+            return [Os3, Om3, Op3].map(|c| CriterionResult::not_evaluable(c, reason.as_str()));
+        }
         Some(HotspotEvidence::Hotspot {
             residue_samples,
             aa_change_samples,
