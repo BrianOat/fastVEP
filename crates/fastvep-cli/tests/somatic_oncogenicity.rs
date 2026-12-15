@@ -376,3 +376,68 @@ fn without_a_hotspot_index_hotspot_criteria_are_not_evaluable() {
         assert_eq!(outcome(onc, code), "not_evaluable", "{code}: {onc}");
     }
 }
+
+/// Annotate a start-lost of ONCTEST (ATG > ATA, a null variant) with an
+/// OncoKB cancer gene list built from `oncokb_tsv`, and return its OVS1.
+fn ovs1_with_oncokb(oncokb_tsv: Option<&str>) -> (String, String) {
+    let tmp = setup();
+    let dir = tmp.path();
+    fs::write(
+        dir.join("in.vcf"),
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+         1\t3\tstart_lost\tG\tA\t.\tPASS\t.\n",
+    )
+    .unwrap();
+    if let Some(tsv) = oncokb_tsv {
+        fs::write(dir.join("oncokb.tsv"), tsv).unwrap();
+        run_sa_build(
+            "oncokb_genes",
+            dir.join("oncokb.tsv").to_str().unwrap(),
+            dir.join("sa").join("oncokb_genes").to_str().unwrap(),
+            "GRCh38",
+            None,
+            &[],
+            false,
+        )
+        .unwrap();
+    }
+    let out = dir.join("out.json");
+    run_annotate(config(dir, &out, "json", true, true)).unwrap();
+    let variants: Vec<Value> = serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
+    let onc = oncogenicity(&variants, "start_lost");
+    let ovs1 = onc["criteria"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["code"] == "OVS1")
+        .unwrap();
+    (
+        ovs1["outcome"].as_str().unwrap().to_string(),
+        ovs1["summary"].as_str().unwrap().to_string(),
+    )
+}
+
+const ONCOKB_HEADER: &str = "Hugo Symbol\tEntrez Gene ID\tGene Type\tOncoKB Annotated\n";
+
+#[test]
+fn oncokb_gene_role_answers_ovs1() {
+    let tsg = format!("{ONCOKB_HEADER}ONCTEST\t1\tTSG\tYes\n");
+    assert_eq!(ovs1_with_oncokb(Some(&tsg)).0, "met");
+
+    let oncogene = format!("{ONCOKB_HEADER}ONCTEST\t1\tONCOGENE\tYes\n");
+    assert_eq!(ovs1_with_oncokb(Some(&oncogene)).0, "not_met");
+}
+
+#[test]
+fn a_gene_oncokb_has_not_curated_leaves_ovs1_not_evaluable() {
+    // A gene missing from the list is not thereby known not to suppress tumors.
+    let other = format!("{ONCOKB_HEADER}TP53\t7157\tTSG\tYes\n");
+    let (outcome, summary) = ovs1_with_oncokb(Some(&other));
+    assert_eq!(outcome, "not_evaluable");
+    assert!(summary.contains("does not include ONCTEST"), "{summary}");
+
+    let unsettled = format!("{ONCOKB_HEADER}ONCTEST\t1\tINSUFFICIENT_EVIDENCE\tYes\n");
+    assert_eq!(ovs1_with_oncokb(Some(&unsettled)).0, "not_evaluable");
+
+    assert_eq!(ovs1_with_oncokb(None).0, "not_evaluable");
+}

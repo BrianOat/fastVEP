@@ -90,6 +90,7 @@ FASTA_URL=$ENSEMBL/fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.primary_assemb
 GFF3_URL=$ENSEMBL/gff3/homo_sapiens/Homo_sapiens.GRCh38.115.gff3.gz
 REVEL_URL=https://rothsj06.dmz.hpc.mssm.edu/revel-v1.3_all_chromosomes.zip
 HOTSPOTS_URL=https://www.cancerhotspots.org/files/hotspots_v2.xls
+ONCOKB_URL=https://www.oncokb.org/api/v1/utils/cancerGeneList.txt
 # Plain http on purpose. Over https, libcurl negotiates HTTP/2 with Google
 # Cloud Storage, and region queries through htslib fail within seconds with
 # "Libcurl reported error 16 (Error in the HTTP2 framing layer)" (libcurl 8.21
@@ -151,6 +152,17 @@ with open(sys.argv[2], "w") as out:
 PY
   "$FASTVEP" sa-build --source cancer_hotspots -i "$WORK/hotspots_v2.snv.tsv" \
       -o "$OUT/cancer_hotspots" --assembly GRCh38 --no-progress
+fi
+
+# ── 2c. OncoKB cancer gene list: gene role for OVS1/OM2 ────────────────────
+# The list is unversioned and changes over time; the manifest records the
+# download's sha256 so a run can say which list it used.
+ONCOKB_LIST=$DATA/oncokb_cancerGeneList.txt
+fetch "$ONCOKB_URL" "$ONCOKB_LIST"
+if ! built oncokb_genes; then
+  log "sa-build oncokb_genes"
+  "$FASTVEP" sa-build --source oncokb_genes -i "$ONCOKB_LIST" \
+      -o "$OUT/oncokb_genes" --assembly GRCh38 --no-progress
 fi
 
 # ── 3. gnomAD exomes for the target regions, then SpliceAI and PhyloP ──────
@@ -241,6 +253,10 @@ manifest = {
         "revel": {"url": "$REVEL_URL", "sha256": sha256("$REVEL_ZIP")},
         "cancer_hotspots": {"url": "$HOTSPOTS_URL", "sha256": sha256("$HOTSPOTS_XLS"),
                             "sheet": "SNV-hotspots", "release": "v2"},
+        "oncokb_genes": {"url": "$ONCOKB_URL", "sha256": sha256("$ONCOKB_LIST"),
+                         "downloaded": datetime.datetime.fromtimestamp(
+                             os.path.getmtime("$ONCOKB_LIST"), datetime.timezone.utc
+                         ).date().isoformat()},
     },
     "databases": sorted(f for f in os.listdir("$OUT") if not f.startswith(".") and f != "MANIFEST.json"),
 }

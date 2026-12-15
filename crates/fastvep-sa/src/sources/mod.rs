@@ -11,6 +11,7 @@ pub mod gnomad;
 pub mod gnomad_gene;
 pub mod mitomap;
 pub mod omim;
+pub mod oncokb_genes;
 pub mod onekg;
 pub mod primateai;
 pub mod revel;

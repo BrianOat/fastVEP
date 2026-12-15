@@ -203,6 +203,9 @@ struct AnnotationContext<'a> {
     /// Whether a `cancer_hotspots` gene index is loaded, so the somatic pass can tell a gene with
     /// no hotspot from a run with no hotspot index (OS3/OM3/OP3).
     cancer_hotspots_loaded: bool,
+    /// Whether an `oncokb_genes` gene index is loaded, for the gene role of OVS1/OM2: likewise a
+    /// gene the list does not include from a run with no list.
+    oncokb_genes_loaded: bool,
 }
 
 /// What the predictor said of one transcript of a variant, or, for a transcript a reducing pick may
@@ -292,6 +295,7 @@ fn annotate_variant(ctx: &AnnotationContext<'_>, vf: &mut VariationFeature, know
         sources,
         coverage,
         cancer_hotspots_loaded,
+        oncokb_genes_loaded,
     } = ctx;
 
     // VEP's known-variant columns, worked out once per alt allele: every
@@ -1056,6 +1060,7 @@ fn annotate_variant(ctx: &AnnotationContext<'_>, vf: &mut VariationFeature, know
             let gene = fastvep_oncogenicity::GeneContext {
                 annotations: &gene_anns,
                 cancer_hotspots_loaded,
+                oncokb_genes_loaded,
             };
             for aa in &mut tv.allele_annotations {
                 // A missing gnomAD record means "absent" only if the lookup
@@ -2013,6 +2018,7 @@ pub fn run_annotate(mut config: AnnotateConfig) -> Result<()> {
         .map(|gp| gp.json_key().to_string())
         .collect();
     let cancer_hotspots_loaded = gene_json_keys.iter().any(|k| k == "cancer_hotspots");
+    let oncokb_genes_loaded = gene_json_keys.iter().any(|k| k == "oncokb_genes");
     // Which sources of the reference stack are open, from the keys in the headers of the
     // databases. PM2 must tell a variant with no gnomAD record from a run with no gnomAD
     // database, and BP3 "not in a repeat" from "no repeat track": an annotation adds nothing in
@@ -2315,6 +2321,7 @@ pub fn run_annotate(mut config: AnnotateConfig) -> Result<()> {
             sources,
             coverage: &coverage,
             cancer_hotspots_loaded,
+            oncokb_genes_loaded,
         };
         // Phase 2: Annotate the batch (transcript lookup + consequence prediction + HGVS) and
         // render it into the bytes it writes, in one pass on every thread (see `render_batch`).

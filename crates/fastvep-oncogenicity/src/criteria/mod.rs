@@ -134,7 +134,7 @@ mod tests {
     use super::*;
     use crate::evidence::{
         EstablishedOncogenicVariants, EstablishedVariant, FunctionalDomainEvidence,
-        FunctionalEffect, GeneRole, OncogenicFunctionalEvidence,
+        FunctionalEffect, GeneRole, GeneRoleEvidence, OncogenicFunctionalEvidence,
     };
     use crate::input::PopulationEvidence;
     use crate::types::Strength;
@@ -255,10 +255,10 @@ mod tests {
         // A frameshift and an in-frame term on the same allele-transcript.
         let i = OncogenicityInput {
             consequences: vec![Consequence::FrameshiftVariant, Consequence::StopLost],
-            gene_role: Some(GeneRole {
+            gene_role: Some(GeneRoleEvidence::Curated(GeneRole {
                 tumor_suppressor: true,
                 oncogene: false,
-            }),
+            })),
             escapes_nmd: Some(false),
             ..Default::default()
         };

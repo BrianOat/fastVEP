@@ -34,6 +34,17 @@ pub struct GeneRole {
     pub oncogene: bool,
 }
 
+/// What a loaded gene-role source says about this gene.
+///
+/// `Unknown` is kept apart from `None` ("no gene-role source") so the reason
+/// can say which: a curated list that has not reached a gene, or reached it
+/// without settling its role, says nothing about whether it suppresses tumors.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GeneRoleEvidence {
+    Curated(GeneRole),
+    Unknown { reason: String },
+}
+
 /// What cancerhotspots.org says about the residue this variant changes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HotspotEvidence {

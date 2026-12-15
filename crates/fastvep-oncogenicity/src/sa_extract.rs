@@ -15,7 +15,7 @@ use fastvep_classification::sa_extract::{GnomadData, RevelData, SpliceAiData};
 use fastvep_core::{Consequence, GeneAnnotation, SupplementaryAnnotation};
 use serde::Deserialize;
 
-use crate::evidence::HotspotEvidence;
+use crate::evidence::{GeneRole, GeneRoleEvidence, HotspotEvidence};
 use crate::input::{OncogenicityInput, PopulationEvidence};
 
 /// The transcript-level facts the pipeline computes for one allele.
@@ -40,6 +40,7 @@ pub struct AlleleTranscriptView<'a> {
 pub struct GeneContext<'a> {
     pub annotations: &'a [&'a GeneAnnotation],
     pub cancer_hotspots_loaded: bool,
+    pub oncokb_genes_loaded: bool,
 }
 
 /// Build the input the oncogenicity criteria read.
@@ -105,11 +106,71 @@ pub fn extract_oncogenicity_input(
         revel,
         splice_ai,
         phylop,
-        gene_role: None,
+        gene_role: gene_role_evidence(view, gene),
         hotspot: hotspot_evidence(view, gene),
         established_oncogenic: None,
         functional_domain: None,
         functional: None,
+    }
+}
+
+/// One gene of the `oncokb_genes` index (`fastvep_sa::sources::oncokb_genes`).
+#[derive(Deserialize)]
+struct OncokbGene {
+    #[serde(rename = "geneType")]
+    gene_type: String,
+}
+
+/// What OncoKB's cancer gene list says about this row's gene.
+///
+/// `None` only when no gene-role source is loaded. A gene the list does not
+/// include, or includes without a settled role, is `Unknown`: OncoKB has not
+/// curated every gene, so absence is not evidence that a gene does not
+/// suppress tumors.
+fn gene_role_evidence(
+    view: &AlleleTranscriptView<'_>,
+    gene: &GeneContext<'_>,
+) -> Option<GeneRoleEvidence> {
+    if !gene.oncokb_genes_loaded {
+        return None;
+    }
+    let unknown = |reason: String| Some(GeneRoleEvidence::Unknown { reason });
+    let symbol = view.gene_symbol.unwrap_or("this gene");
+    let Some(record) = gene
+        .annotations
+        .iter()
+        .find(|ga| ga.json_key == "oncokb_genes")
+    else {
+        return unknown(format!(
+            "OncoKB's cancer gene list does not include {symbol}"
+        ));
+    };
+    let Ok(parsed) = serde_json::from_str::<OncokbGene>(&record.json_string) else {
+        return unknown(format!("the OncoKB record for {symbol} could not be read"));
+    };
+    let role = |tumor_suppressor, oncogene| {
+        Some(GeneRoleEvidence::Curated(GeneRole {
+            tumor_suppressor,
+            oncogene,
+        }))
+    };
+    match parsed.gene_type.as_str() {
+        "TSG" => role(true, false),
+        "ONCOGENE" => role(false, true),
+        // The SOP's EZH2 example: a gene that is an oncogene in some tumors and a
+        // tumor suppressor in others. OncoKB's list is pan-cancer and the run
+        // carries no tumor type, so which role applies here cannot be said, and
+        // reading both as true would award OVS1 in tumors where the gene acts
+        // as an oncogene.
+        "ONCOGENE_AND_TSG" => unknown(format!(
+            "OncoKB lists {symbol} as both an oncogene and a tumor suppressor, and which applies \
+             depends on the tumor type, which this run does not carry"
+        )),
+        "NEITHER" => role(false, false),
+        "INSUFFICIENT_EVIDENCE" => unknown(format!(
+            "OncoKB lists {symbol} with insufficient evidence for a role"
+        )),
+        _ => unknown(format!("OncoKB has not assigned {symbol} a role")),
     }
 }
 
@@ -310,6 +371,7 @@ mod tests {
         let gene = GeneContext {
             annotations,
             cancer_hotspots_loaded: loaded,
+            oncokb_genes_loaded: false,
         };
         extract_oncogenicity_input(&view, &[], &[], &gene, false).hotspot
     }
@@ -379,5 +441,62 @@ mod tests {
             hotspot_of(469, &aa("GA", "E"), true, &[&g], true),
             Some(HotspotEvidence::NotIndexed { .. })
         ));
+    }
+
+    fn role_of(gene_type: Option<&str>, loaded: bool) -> Option<GeneRoleEvidence> {
+        let record = gene_type.map(|t| GeneAnnotation {
+            gene_symbol: "TP53".into(),
+            json_key: "oncokb_genes".into(),
+            json_string: format!(r#"{{"geneType":"{t}"}}"#),
+        });
+        let annotations: Vec<&GeneAnnotation> = record.iter().collect();
+        let view = AlleleTranscriptView {
+            consequences: &[Consequence::StopGained],
+            gene_symbol: Some("TP53"),
+            ..Default::default()
+        };
+        let gene = GeneContext {
+            annotations: &annotations,
+            oncokb_genes_loaded: loaded,
+            ..Default::default()
+        };
+        extract_oncogenicity_input(&view, &[], &[], &gene, false).gene_role
+    }
+
+    #[test]
+    fn oncokb_gene_types_map_to_roles() {
+        let curated = |tsg, onc| {
+            Some(GeneRoleEvidence::Curated(GeneRole {
+                tumor_suppressor: tsg,
+                oncogene: onc,
+            }))
+        };
+        assert_eq!(role_of(Some("TSG"), true), curated(true, false));
+        assert_eq!(role_of(Some("ONCOGENE"), true), curated(false, true));
+        assert_eq!(role_of(Some("NEITHER"), true), curated(false, false));
+    }
+
+    #[test]
+    fn a_gene_with_both_roles_waits_for_a_tumor_type() {
+        let r = role_of(Some("ONCOGENE_AND_TSG"), true);
+        assert!(
+            matches!(&r, Some(GeneRoleEvidence::Unknown { reason }) if reason.contains("tumor type")),
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn an_unsettled_or_missing_gene_is_unknown_not_negative() {
+        for t in [Some("INSUFFICIENT_EVIDENCE"), Some(""), None] {
+            assert!(
+                matches!(role_of(t, true), Some(GeneRoleEvidence::Unknown { .. })),
+                "{t:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn without_a_gene_role_source_there_is_no_gene_role() {
+        assert_eq!(role_of(Some("TSG"), false), None);
     }
 }

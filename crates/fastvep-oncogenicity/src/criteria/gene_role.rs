@@ -2,14 +2,27 @@
 //!
 //! Both need to know whether the gene is a tumor suppressor or an oncogene.
 //! SOP asks for a "bona fide" tumor suppressor, i.e. a curated one.
-//! TODO NOTE: Until a curated role reaches [`OncogenicityInput::gene_role`],
-//! both criteria report `NotEvaluable` for the variants they would apply to.
+//! The role comes from a gene-role source such as OncoKB's cancer gene list
+//! (`fastvep_sa::sources::oncokb_genes`). Without one, or for a gene the source
+//! has not curated, both criteria report `NotEvaluable` for the variants they
+//! would apply to: a gene missing from a curated list is not thereby known not
+//! to suppress tumors.
 
 use fastvep_core::Consequence;
 use serde_json::json;
 
+use crate::evidence::{GeneRole, GeneRoleEvidence};
 use crate::input::{OncogenicityInput, VariantClass};
 use crate::types::{CriterionCode, CriterionResult};
+
+/// The curated role, or why there is none.
+fn curated_role(input: &OncogenicityInput) -> Result<GeneRole, &str> {
+    match &input.gene_role {
+        None => Err("no curated gene role is available"),
+        Some(GeneRoleEvidence::Curated(role)) => Ok(*role),
+        Some(GeneRoleEvidence::Unknown { reason }) => Err(reason),
+    }
+}
 
 /// OVS1: null variant in a bona fide tumor suppressor gene.
 ///
@@ -27,12 +40,14 @@ pub fn evaluate_ovs1(input: &OncogenicityInput) -> CriterionResult {
     if input.variant_class() != VariantClass::PredictedNull {
         return CriterionResult::not_met(CODE, "Not a null variant");
     }
-    let Some(role) = input.gene_role else {
-        return CriterionResult::not_evaluable(
-            CODE,
-            "Null variant, but no curated gene role is available to say whether the gene is \
-             a tumor suppressor",
-        );
+    let role = match curated_role(input) {
+        Ok(role) => role,
+        Err(why) => {
+            return CriterionResult::not_evaluable(
+                CODE,
+                format!("Null variant, but {why} to say whether the gene is a tumor suppressor"),
+            );
+        }
     };
     if !role.tumor_suppressor {
         return CriterionResult::not_met(CODE, "Gene is not curated as a tumor suppressor");
@@ -85,11 +100,14 @@ pub fn evaluate_om2(input: &OncogenicityInput) -> CriterionResult {
         }
         return CriterionResult::not_met(CODE, "Not an in-frame indel or stop-loss");
     }
-    let Some(role) = input.gene_role else {
-        return CriterionResult::not_evaluable(
-            CODE,
-            "Protein length change, but no curated gene role is available",
-        );
+    let role = match curated_role(input) {
+        Ok(role) => role,
+        Err(why) => {
+            return CriterionResult::not_evaluable(
+                CODE,
+                format!("Protein length change, but {why}"),
+            );
+        }
     };
     if in_frame && (role.oncogene || role.tumor_suppressor) {
         CriterionResult::met(
@@ -108,7 +126,6 @@ pub fn evaluate_om2(input: &OncogenicityInput) -> CriterionResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::evidence::GeneRole;
     use crate::types::Outcome;
 
     const TSG: GeneRole = GeneRole {
@@ -123,7 +140,7 @@ mod tests {
     fn input(c: Consequence, role: Option<GeneRole>) -> OncogenicityInput {
         OncogenicityInput {
             consequences: vec![c],
-            gene_role: role,
+            gene_role: role.map(GeneRoleEvidence::Curated),
             is_canonical: true,
             escapes_nmd: Some(false),
             ..Default::default()
@@ -212,6 +229,30 @@ mod tests {
         );
         assert_eq!(
             evaluate_om2(&input(Consequence::MissenseVariant, None)).outcome,
+            Outcome::NotMet
+        );
+    }
+
+    #[test]
+    fn a_gene_the_source_has_not_curated_is_not_evaluable_with_the_reason() {
+        let mut i = input(Consequence::StopGained, None);
+        i.gene_role = Some(GeneRoleEvidence::Unknown {
+            reason: "OncoKB's cancer gene list does not include this gene".into(),
+        });
+        let r = evaluate_ovs1(&i);
+        assert_eq!(r.outcome, Outcome::NotEvaluable);
+        assert!(r.summary.contains("OncoKB"), "{}", r.summary);
+    }
+
+    #[test]
+    fn a_gene_curated_as_neither_is_answered() {
+        let neither = GeneRole::default();
+        assert_eq!(
+            evaluate_ovs1(&input(Consequence::StopGained, Some(neither))).outcome,
+            Outcome::NotMet
+        );
+        assert_eq!(
+            evaluate_om2(&input(Consequence::InframeDeletion, Some(neither))).outcome,
             Outcome::NotMet
         );
     }

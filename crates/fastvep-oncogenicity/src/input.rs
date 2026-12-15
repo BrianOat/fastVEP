@@ -2,7 +2,7 @@ use fastvep_classification::sa_extract::{GnomadData, RevelData, SpliceAiData};
 use fastvep_core::Consequence;
 
 use crate::evidence::{
-    EstablishedOncogenicVariants, FunctionalDomainEvidence, GeneRole, HotspotEvidence,
+    EstablishedOncogenicVariants, FunctionalDomainEvidence, GeneRoleEvidence, HotspotEvidence,
     OncogenicFunctionalEvidence,
 };
 
@@ -43,7 +43,7 @@ pub struct OncogenicityInput {
 
     // TODO: Missing evidence source integration
     // ── Somatic evidence with no pipeline source yet ────────────────────
-    pub gene_role: Option<GeneRole>,
+    pub gene_role: Option<GeneRoleEvidence>,
     pub hotspot: Option<HotspotEvidence>,
     pub established_oncogenic: Option<EstablishedOncogenicVariants>,
     pub functional_domain: Option<FunctionalDomainEvidence>,

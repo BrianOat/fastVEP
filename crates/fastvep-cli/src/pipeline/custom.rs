@@ -216,8 +216,9 @@ pub fn run_oga_build(source: &str, input: &str, output: &str, assembly: &str) ->
         "gnomad_genes" | "gnomad_gene" => ("gnomad_genes", "gnomAD gene constraints"),
         "clinvar_protein" => ("clinvar_protein", "ClinVar protein index"),
         "cancer_hotspots" => ("cancer_hotspots", "cancerhotspots.org single-residue hotspots"),
+        "oncokb_genes" => ("oncokb_genes", "OncoKB cancer gene list (gene role)"),
         _ => anyhow::bail!(
-            "run_oga_build called with non-gene source: {} (expected omim, gnomad_genes, clinvar_protein, cancer_hotspots)",
+            "run_oga_build called with non-gene source: {} (expected omim, gnomad_genes, clinvar_protein, cancer_hotspots, oncokb_genes)",
             source
         ),
     };
@@ -243,6 +244,7 @@ pub fn run_oga_build(source: &str, input: &str, output: &str, assembly: &str) ->
         "cancer_hotspots" => {
             fastvep_sa::sources::cancer_hotspots::parse_cancer_hotspots(buf_reader)?
         }
+        "oncokb_genes" => fastvep_sa::sources::oncokb_genes::parse_oncokb_genes(buf_reader)?,
         _ => unreachable!(),
     };
 
